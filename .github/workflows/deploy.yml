@@ -1,0 +1,44 @@
+name: deploy
+
+# Manual trigger: build the API image → push to GHCR → build the UI → SSH to the VM and roll the stack.
+# Repo secrets needed: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY (private key), and on the VM a .env file.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build and push API image (multi-arch for ARM VMs)
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/careermatch-api
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 -t $IMAGE:latest -t $IMAGE:${{ github.sha }} \
+            --push backend
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+
+      - name: Build UI
+        run: cd frontend && npm ci && npm run build
+
+      - name: Copy files and restart on the VM
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          install -m 600 /dev/null key && echo "$SSH_KEY" > key
+          SSH="ssh -i key -o StrictHostKeyChecking=accept-new $USER@$HOST"
+          $SSH "mkdir -p ~/careermatch"
+          tar czf - deploy data/companies.yaml data/samples frontend/dist | $SSH "cd ~/careermatch && tar xzf -"
+          $SSH "cd ~/careermatch && APP_IMAGE=$IMAGE:${{ github.sha }} docker compose --env-file .env -f deploy/docker-compose.prod.yml pull api worker \
+                && APP_IMAGE=$IMAGE:${{ github.sha }} docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d"
+          rm key

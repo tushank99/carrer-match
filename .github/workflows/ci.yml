@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE: docker compose
+      HAS_LLM: ${{ secrets.GROQ_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure env
+        run: |
+          cp .env.example .env
+          echo "GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}" >> .env
+          echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> .env
+
+      - name: Build
+        run: $COMPOSE build api
+
+      - name: Unit tests
+        run: $COMPOSE run --rm --no-deps api pytest -q
+
+      - name: Start Postgres (ParadeDB + pgvector) and Redis
+        run: $COMPOSE up -d db redis
+
+      - name: Migrate, ingest starter boards, embed
+        run: |
+          $COMPOSE run --rm api python -m app.cli migrate
+          $COMPOSE run --rm -e COMPANIES_FILE=/data/companies.small.yaml api python -m app.cli ingest
+          $COMPOSE run --rm api python -m app.cli embed
+
+      # Retrieval/ranking gate: fails the build if the best pipeline's NDCG@10 regresses
+      - name: Retrieval eval gate (NDCG@10)
+        run: $COMPOSE run --rm api python -m app.cli eval --name ci.jsonl --min-ndcg 0.6  # 10-query smoke set; grow it to tighten the gate
+
+      # LLM-output gate: only when an LLM key is configured as a repo secret
+      - name: Explanation quality gate (LLM-as-judge faithfulness)
+        if: ${{ env.HAS_LLM == 'true' }}
+        run: $COMPOSE run --rm api python -m app.cli judge --n 5 --min-faithfulness 4.0
+
+      - name: Upload eval reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: data/eval/

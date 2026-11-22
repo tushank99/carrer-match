@@ -1,0 +1,160 @@
+"""Stage 1 — retrieval. BM25 (ParadeDB pg_search) ∥ dense (pgvector HNSW) under the same filters, fused by RRF."""
+import asyncio
+import time
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+from pydantic import BaseModel, Field
+
+from app.config import get_settings
+from app.db import pool, vec_literal
+
+Mode = Literal["lexical", "dense", "hybrid"]
+LIVE = "j.expired_at IS NULL AND j.dup_of IS NULL"
+
+
+class Filters(BaseModel):
+    location: str | None = Field(None, description="substring match, e.g. 'bengaluru'")
+    country: str | None = Field(None, description="ISO-2, e.g. 'IN'")
+    work_mode: list[Literal["remote", "hybrid", "onsite", "unknown"]] | None = None
+    seniority: list[Literal["intern", "entry", "mid", "senior", "lead", "unknown"]] | None = None
+    posted_within_days: int | None = Field(None, ge=1, le=365)
+    companies: list[str] | None = Field(None, description="company slugs")
+    skills_any: list[str] | None = None
+    include_archive: bool = Field(False, description="include static Kaggle rows")
+    exclude_ids: list[int] | None = None
+
+
+def build_where(f: Filters) -> tuple[str, dict]:
+    clauses, p = [LIVE], {}
+    if f.location:
+        clauses.append("(j.location ILIKE %(loc)s OR j.work_mode = 'remote')")
+        p["loc"] = f"%{f.location}%"
+    if f.country:
+        clauses.append("(j.country = %(country)s OR j.country IS NULL AND j.work_mode = 'remote')")
+        p["country"] = f.country.upper()
+    if f.work_mode:
+        clauses.append("j.work_mode = ANY(%(wm)s)")
+        p["wm"] = f.work_mode
+    if f.seniority:
+        clauses.append("j.seniority = ANY(%(sen)s)")
+        p["sen"] = f.seniority
+    if f.posted_within_days:
+        clauses.append("coalesce(j.posted_at, j.first_seen_at) >= now() - make_interval(days => %(days)s)")
+        p["days"] = f.posted_within_days
+    if f.companies:
+        clauses.append("j.company_slug = ANY(%(cos)s)")
+        p["cos"] = f.companies
+    if f.skills_any:
+        clauses.append("j.skills && %(skills)s::text[]")
+        p["skills"] = [s.lower() for s in f.skills_any]
+    if not f.include_archive:
+        clauses.append("j.source <> 'kaggle'")
+    if f.exclude_ids:
+        clauses.append("NOT (j.id = ANY(%(excl)s))")
+        p["excl"] = f.exclude_ids
+    return " AND ".join(clauses), p
+
+
+@dataclass
+class Hit:
+    id: int
+    score: float
+    lexical_rank: int | None = None
+    dense_rank: int | None = None
+    lexical_score: float | None = None
+    dense_score: float | None = None
+
+
+@dataclass
+class RetrievalResult:
+    hits: list[Hit]
+    timings_ms: dict[str, float] = field(default_factory=dict)
+
+
+async def lexical_search(query: str, f: Filters, k: int) -> list[tuple[int, float]]:
+    """BM25 via ParadeDB. `|||` = match ANY term (recall-oriented), stemmed with the column's tokenizer.
+    Title matches are boosted 2x."""
+    where, p = build_where(f)
+    sql = f"""
+        SELECT j.id, pdb.score(j.id) AS score
+        FROM jobs j
+        WHERE (j.title ||| %(q)s::text::pdb.boost(2) OR j.description ||| %(q)s::text) AND {where}
+        ORDER BY pdb.score(j.id) DESC, j.id
+        LIMIT %(k)s"""
+    async with pool().connection() as conn:
+        rows = await (await conn.execute(sql, {**p, "q": query[:1000], "k": k})).fetchall()
+    return [(r["id"], float(r["score"])) for r in rows]
+
+
+async def dense_search(qvec: np.ndarray, f: Filters, k: int) -> list[tuple[int, float]]:
+    """HNSW with pgvector 0.8 iterative scans, so selective filters don't starve the result set."""
+    s = get_settings()
+    where, p = build_where(f)
+    sql = f"""
+        SELECT j.id, 1 - (j.embedding <=> %(v)s::halfvec) AS score
+        FROM jobs j
+        WHERE j.embedding IS NOT NULL AND {where}
+        ORDER BY j.embedding <=> %(v)s::halfvec LIMIT %(k)s"""
+    async with pool().connection() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('hnsw.ef_search', %s, true)", (str(max(s.hnsw_ef_search, k)),))
+            await conn.execute("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)")
+            rows = await (await conn.execute(sql, {**p, "v": vec_literal(qvec), "k": k})).fetchall()
+    rows = sorted(rows, key=lambda r: -r["score"])  # relaxed_order may be slightly out of order
+    return [(r["id"], float(r["score"])) for r in rows]
+
+
+def rrf_fuse(lists: dict[str, list[tuple[int, float]]], k: int = 60) -> list[Hit]:
+    hits: dict[int, Hit] = {}
+    for name, ranked in lists.items():
+        for rank, (doc_id, score) in enumerate(ranked, start=1):
+            h = hits.setdefault(doc_id, Hit(id=doc_id, score=0.0))
+            h.score += 1.0 / (k + rank)
+            setattr(h, f"{name}_rank", rank)
+            setattr(h, f"{name}_score", score)
+    return sorted(hits.values(), key=lambda h: -h.score)
+
+
+async def retrieve(query: str, qvec: np.ndarray | None, f: Filters, mode: Mode = "hybrid",
+                   k: int | None = None) -> RetrievalResult:
+    s = get_settings()
+    k = k or s.retrieval_k
+    timings: dict[str, float] = {}
+
+    async def timed(name, coro):
+        t0 = time.perf_counter()
+        r = await coro
+        timings[name] = round((time.perf_counter() - t0) * 1000, 2)
+        return r
+
+    tasks = {}
+    if mode in ("lexical", "hybrid"):
+        tasks["lexical"] = timed("lexical", lexical_search(query, f, k))
+    if mode in ("dense", "hybrid"):
+        assert qvec is not None
+        tasks["dense"] = timed("dense", dense_search(qvec, f, k))
+    results = dict(zip(tasks, await asyncio.gather(*tasks.values())))
+
+    t0 = time.perf_counter()
+    if mode == "hybrid":
+        hits = rrf_fuse(results, s.rrf_k)[:k]
+    else:
+        name = mode
+        hits = [Hit(id=i, score=sc, **{f"{name}_rank": r, f"{name}_score": sc})
+                for r, (i, sc) in enumerate(results[name], 1)]
+    timings["fuse"] = round((time.perf_counter() - t0) * 1000, 2)
+    return RetrievalResult(hits=hits, timings_ms=timings)
+
+
+async def hydrate(ids: list[int]) -> dict[int, dict]:
+    if not ids:
+        return {}
+    async with pool().connection() as conn:
+        rows = await (await conn.execute(
+            """SELECT id, source, company, title, location, country, work_mode, seniority, employment_type,
+                      skills, url, salary_min, salary_max, salary_currency,
+                      coalesce(posted_at, first_seen_at) AS posted_at, left(description, 400) AS snippet
+               FROM jobs WHERE id = ANY(%s)""", (ids,))).fetchall()
+    return {r["id"]: r for r in rows}

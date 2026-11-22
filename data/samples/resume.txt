@@ -1,0 +1,8 @@
+Priya Sharma — B.Tech Computer Science, 2026, Bengaluru
+Skills: Python, FastAPI, PostgreSQL, Docker, Redis, React, LangChain, embeddings, RAG, scikit-learn, Git, AWS
+Projects:
+- Built a RAG chatbot over college notes using LangChain, pgvector and Groq; served via FastAPI in Docker.
+- Movie recommender with collaborative filtering and scikit-learn; deployed on AWS EC2.
+Experience:
+- Backend Intern, a fintech startup (6 months): REST APIs in FastAPI, Postgres query tuning, Redis caching.
+Looking for: backend / AI engineer internships or entry-level roles in Bengaluru or remote.

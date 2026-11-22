@@ -1,0 +1,16 @@
+# Automatic HTTPS for $DOMAIN (free Let's Encrypt cert). Serves the React build and proxies the API.
+{$DOMAIN} {
+	encode gzip
+
+	handle /v1/* {
+		reverse_proxy api:8000
+	}
+	handle /healthz {
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

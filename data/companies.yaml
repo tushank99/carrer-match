@@ -1,0 +1,89 @@
+# Active board list: 84 public ATS boards (~13.4K postings). Starter set of 10: companies.small.yaml
+# Full validated list (84 boards, ~13.4K postings). Switch COMPANIES_FILE to this once the small set works.
+greenhouse:
+  airbnb: Airbnb
+  stripe: Stripe
+  figma: Figma
+  discord: Discord
+  dropbox: Dropbox
+  coinbase: Coinbase
+  robinhood: Robinhood
+  databricks: Databricks
+  cloudflare: Cloudflare
+  gitlab: GitLab
+  reddit: Reddit
+  instacart: Instacart
+  lyft: Lyft
+  pinterest: Pinterest
+  twitch: Twitch
+  asana: Asana
+  brex: Brex
+  airtable: Airtable
+  anthropic: Anthropic
+  scaleai: Scale AI
+  mongodb: MongoDB
+  elastic: Elastic
+  datadog: Datadog
+  okta: Okta
+  twilio: Twilio
+  samsara: Samsara
+  gusto: Gusto
+  affirm: Affirm
+  chime: Chime
+  duolingo: Duolingo
+  squarespace: Squarespace
+  flexport: Flexport
+  vercel: Vercel
+  razorpaysoftwareprivatelimited: Razorpay
+  groww: Groww
+  inmobi: InMobi
+  druva: Druva
+  hackerrank: HackerRank
+  rubrik: Rubrik
+  newrelic: New Relic
+  fivetran: Fivetran
+  toast: Toast
+  carta: Carta
+  deliveroo: Deliveroo
+  monzo: Monzo
+  intercom: Intercom
+  celonis: Celonis
+  contentful: Contentful
+  typeform: Typeform
+  mixpanel: Mixpanel
+  honeycomb: Honeycomb
+  launchdarkly: LaunchDarkly
+  pagerduty: PagerDuty
+lever:
+  spotify: Spotify
+  palantir: Palantir
+  cred: CRED
+  meesho: Meesho
+  zeta: Zeta
+  paytm: Paytm
+  fampay: FamPay
+  binance: Binance
+ashby:
+  openai: OpenAI
+  notion: Notion
+  linear: Linear
+  ramp: Ramp
+  cursor: Cursor
+  replit: Replit
+  vanta: Vanta
+  zapier: Zapier
+  supabase: Supabase
+  posthog: PostHog
+  perplexity: Perplexity
+  clickhouse: ClickHouse
+  modal: Modal
+  cohere: Cohere
+  langchain: LangChain
+  pinecone: Pinecone
+  sierra: Sierra
+  harvey: Harvey
+  elevenlabs: ElevenLabs
+  mercor: Mercor
+  atlan: Atlan
+  sarvam: Sarvam AI
+  composio: Composio
