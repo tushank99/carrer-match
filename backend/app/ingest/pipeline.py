@@ -8,6 +8,7 @@ import orjson
 import yaml
 from anyio import to_thread
 
+from app.cache import bump_index_version
 from app.config import get_settings
 from app.db import pool, vec_literal
 from app.embeddings import embed_passages, job_text
@@ -93,7 +94,10 @@ async def dedupe() -> int:
             WHERE j.content_hash = canon.content_hash AND j.expired_at IS NULL
               AND j.id <> canon.id AND j.dup_of IS DISTINCT FROM canon.id""")
         await conn.commit()
-        return cur.rowcount
+        changed = cur.rowcount
+    if changed:
+        await bump_index_version()
+    return changed
 
 
 def load_companies() -> dict[str, dict[str, str]]:
@@ -151,6 +155,8 @@ async def ingest_boards(source: str, only: list[str] | None = None) -> RunStats:
 
         await asyncio.gather(*(one(t, c) for t, c in boards.items()))
     await _record_run(stats, started)
+    if stats.jobs_new or stats.jobs_updated or stats.jobs_expired:
+        await bump_index_version()
     return stats
 
 
@@ -161,7 +167,7 @@ async def ingest_all() -> list[RunStats]:
     return results
 
 
-async def embed_pending(batch: int = 256, max_batches: int | None = None) -> int:
+async def embed_pending(batch: int = 256, max_batches: int | None = None, bump_cache: bool = True) -> int:
     """Embed only rows whose content changed since their last embedding. Safe to run concurrently with ingest:
     we store the hash we embedded, so a row edited mid-flight is simply picked up again next pass."""
     total, batches = 0, 0
@@ -185,4 +191,7 @@ async def embed_pending(batch: int = 256, max_batches: int | None = None) -> int
         total += len(rows)
         batches += 1
         log.info("embedded %d rows (%.1f rows/s)", len(rows), len(rows) / (time.perf_counter() - t0))
+        await asyncio.sleep(0)
+    if total and bump_cache:
+        await bump_index_version()
     return total

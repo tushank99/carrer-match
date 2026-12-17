@@ -11,11 +11,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app.api_v1 import router as v1_router
+from app.cache import (
+    get_cached_json,
+    get_cached_vec,
+    get_expired_ids,
+    get_index_version,
+    search_cache_key,
+    set_cached_json,
+    set_cached_vec,
+)
 from app.config import get_settings
 from app.db import close_pool, open_pool, pool
 from app.embeddings import embed_query, query_cache_key
 from app.recommend import rerank
 from app.retrieval import Filters, Mode, hydrate, retrieve
+from app.security import rate_limit
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,13 +39,17 @@ async def lifespan(app: FastAPI):
     await to_thread.run_sync(embed_query, "warmup")  # load models before first request
     from app.rerank import rerank_scores
     await to_thread.run_sync(rerank_scores, "warmup", ["warmup"])
+    from app.ltr import ltr_available
+    ltr_available()
     yield
     await app.state.redis.aclose()
     await close_pool()
 
 
 app = FastAPI(title="CareerMatch API", version="0.1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware,
+                   allow_origins=[o.strip() for o in settings.allowed_origins.split(",") if o.strip()],
+                   allow_methods=["GET", "POST"], allow_headers=["authorization", "content-type"])
 app.include_router(v1_router)
 
 
@@ -68,28 +82,36 @@ class SearchResponse(BaseModel):
     results: list[JobOut]
     candidates: int
     timings_ms: dict[str, float]
+    cached: bool = False
 
 
 async def cached_query_vec(text: str) -> tuple[np.ndarray, bool]:
     key = query_cache_key(text)
     r = app.state.redis
-    try:
-        raw = await r.get(key)
-        if raw:
-            return np.frombuffer(raw, dtype=np.float32), True
-    except aioredis.RedisError:
-        log.warning("redis unavailable; skipping cache")
+    cached = await get_cached_vec(r, key)
+    if cached is not None:
+        return cached, True
     vec = await to_thread.run_sync(embed_query, text)
-    try:
-        await r.set(key, vec.astype(np.float32).tobytes(), ex=86400)
-    except aioredis.RedisError:
-        pass
+    await set_cached_vec(r, key, vec, ttl_s=86400)
     return vec, False
 
 
-@app.post("/v1/search", response_model=SearchResponse)
+@app.post("/v1/search", response_model=SearchResponse, dependencies=[rate_limit("search", 60, 60)])
 async def search(req: SearchRequest):
     t_all = time.perf_counter()
+    r = getattr(app.state, "redis", None)
+    idx_ver = await get_index_version(r)
+    ckey = search_cache_key(idx_ver, req.model_dump(mode="json"))
+    cached_resp = await get_cached_json(r, ckey)
+    if cached_resp is not None:
+        expired = await get_expired_ids(r)
+        if expired:
+            cached_resp["results"] = [job for job in cached_resp["results"] if job["id"] not in expired]
+        ms = round((time.perf_counter() - t_all) * 1000, 2)
+        cached_resp["timings_ms"] = {"cache_hit": ms, "total": ms}
+        cached_resp["cached"] = True
+        return SearchResponse(**cached_resp)
+
     timings: dict[str, float] = {}
     qvec = None
     if req.mode != "lexical":
@@ -102,7 +124,7 @@ async def search(req: SearchRequest):
 
     hits = res.hits
     if req.rerank:
-        cands, t = await rerank(req.query, hits)
+        cands, t = await rerank(req.query, hits, need_emb=False)
         timings.update(t)
         by_id = {h.id: h for h in hits}
         for c in cands:
@@ -115,21 +137,23 @@ async def search(req: SearchRequest):
 
     out = []
     for h in top:
-        r = rows.get(h.id)
-        if not r:
+        row = rows.get(h.id)
+        if not row:
             continue
         out.append(JobOut(
-            id=h.id, title=r["title"], company=r["company"], location=r["location"], country=r["country"],
-            work_mode=r["work_mode"], seniority=r["seniority"], skills=r["skills"], url=r["url"],
-            posted_at=r["posted_at"], snippet=r["snippet"], score=round(h.score, 6),
+            id=h.id, title=row["title"], company=row["company"], location=row["location"], country=row["country"],
+            work_mode=row["work_mode"], seniority=row["seniority"], skills=row["skills"], url=row["url"],
+            posted_at=row["posted_at"], snippet=row["snippet"], score=round(h.score, 6),
             debug={"lexical_rank": h.lexical_rank, "dense_rank": h.dense_rank,
                    "lexical_score": h.lexical_score, "dense_score": h.dense_score} if req.debug else None,
         ))
     timings["total"] = round((time.perf_counter() - t_all) * 1000, 2)
-    return SearchResponse(results=out, candidates=len(res.hits), timings_ms=timings)
+    resp = SearchResponse(results=out, candidates=len(res.hits), timings_ms=timings, cached=False)
+    await set_cached_json(r, ckey, resp.model_dump(mode="json"), ttl_s=settings.search_cache_ttl_s)
+    return resp
 
 
-@app.get("/v1/jobs/{job_id}")
+@app.get("/v1/jobs/{job_id}", dependencies=[rate_limit("read", 120, 60)])
 async def get_job(job_id: int):
     async with pool().connection() as conn:
         row = await (await conn.execute(
@@ -141,7 +165,7 @@ async def get_job(job_id: int):
     return row
 
 
-@app.get("/v1/stats")
+@app.get("/v1/stats", dependencies=[rate_limit("read", 120, 60)])
 async def stats():
     """Index health: size, embedding backlog, freshness lag."""
     async with pool().connection() as conn:

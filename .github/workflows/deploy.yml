@@ -1,7 +1,10 @@
 name: deploy
 
-# Manual trigger: build the API image → push to GHCR → build the UI → SSH to the VM and roll the stack.
-# Repo secrets needed: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY (private key), and on the VM a .env file.
+# Manual trigger. Builds the API image natively on an ARM runner (Oracle A1 VMs are ARM64), pushes it to GHCR,
+# builds the UI, then SSHes to the VM, logs it in to GHCR and rolls the stack.
+#
+# Repo secrets: DEPLOY_HOST (VM IP or domain), DEPLOY_USER (e.g. ubuntu), DEPLOY_SSH_KEY (private key).
+# Repo variable (optional): PLATFORM = linux/arm64 (default, Oracle A1) or linux/amd64 (x86 VMs).
 on:
   workflow_dispatch:
 
@@ -10,35 +13,72 @@ permissions:
   packages: write
 
 jobs:
+  build:
+    runs-on: ${{ (vars.PLATFORM || 'linux/arm64') == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/careermatch-api" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          platforms: ${{ vars.PLATFORM || 'linux/arm64' }}
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   deploy:
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Log in to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-
-      - name: Build and push API image (multi-arch for ARM VMs)
-        run: |
-          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/careermatch-api
-          docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 -t $IMAGE:latest -t $IMAGE:${{ github.sha }} \
-            --push backend
-          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Build UI
         run: cd frontend && npm ci && npm run build
 
-      - name: Copy files and restart on the VM
+      - name: Ship files and restart on the VM
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
+          IMAGE: ${{ needs.build.outputs.image }}:${{ github.sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: |
-          install -m 600 /dev/null key && echo "$SSH_KEY" > key
+          set -euo pipefail
+          install -m 600 /dev/null key && printf '%s\n' "$SSH_KEY" > key
           SSH="ssh -i key -o StrictHostKeyChecking=accept-new $USER@$HOST"
           $SSH "mkdir -p ~/careermatch"
-          tar czf - deploy data/companies.yaml data/samples frontend/dist | $SSH "cd ~/careermatch && tar xzf -"
-          $SSH "cd ~/careermatch && APP_IMAGE=$IMAGE:${{ github.sha }} docker compose --env-file .env -f deploy/docker-compose.prod.yml pull api worker \
-                && APP_IMAGE=$IMAGE:${{ github.sha }} docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d"
-          rm key
+          tar czf - deploy data/companies.yaml data/companies.small.yaml data/samples data/models frontend/dist \
+            | $SSH "cd ~/careermatch && tar xzf - && chmod -R a+rwX data"
+          # Works whether the GHCR package is public or private (token is valid for this job only)
+          printf '%s' "$GHCR_TOKEN" | $SSH "docker login ghcr.io -u $GHCR_USER --password-stdin"
+          # Record the deployed image in the VM's .env so manual `docker compose ...` commands there just work
+          $SSH "cd ~/careermatch && sed -i '/^APP_IMAGE=/d' .env && echo APP_IMAGE=$IMAGE >> .env \
+                && docker compose --env-file .env -f deploy/docker-compose.prod.yml pull api worker \
+                && docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --remove-orphans \
+                && docker image prune -f"
+          $SSH "docker logout ghcr.io" || true
+          rm -f key

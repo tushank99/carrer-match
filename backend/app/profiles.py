@@ -12,6 +12,7 @@ from app.db import pool, vec_literal
 from app.embeddings import embed_passages
 from app.ingest.skills import extract_skills
 from app.llm import structured
+from app.security import hash_token, new_token
 
 
 class Profile(BaseModel):
@@ -47,13 +48,16 @@ async def create_user(resume_text: str, name: str | None = None) -> dict:
     emb_text = f"{', '.join(profile.target_roles)}\n{profile.headline}\nSkills: {', '.join(profile.skills)}\n" \
                f"{profile.summary}\n{resume_text[:1000]}"
     vec = (await to_thread.run_sync(embed_passages, [emb_text]))[0]
+    token = new_token()
     async with pool().connection() as conn:
         row = await (await conn.execute(
-            "INSERT INTO users (name, resume_text, profile, embedding) VALUES (%s, %s, %s, %s::halfvec) "
-            "RETURNING id", (name, resume_text, orjson.dumps(profile.model_dump()).decode(), vec_literal(vec))
+            "INSERT INTO users (name, resume_text, profile, embedding, token_hash) "
+            "VALUES (%s, %s, %s, %s::halfvec, %s) RETURNING id",
+            (name, resume_text, orjson.dumps(profile.model_dump()).decode(), vec_literal(vec), hash_token(token))
         )).fetchone()
         await conn.commit()
-    return {"id": str(row["id"]), "profile": profile.model_dump()}
+    # token is shown once; only its hash is stored
+    return {"id": str(row["id"]), "token": token, "profile": profile.model_dump()}
 
 
 def _h(obj) -> str:

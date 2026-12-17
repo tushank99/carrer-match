@@ -1,0 +1,120 @@
+{
+  "n": 8,
+  "faithfulness": 4.25,
+  "relevance": 5.0,
+  "actionability": 4.875,
+  "matched_skills_grounded": 1.0,
+  "missing_skills_grounded": 0.936,
+  "rows": [
+    {
+      "job_id": 2582,
+      "title": "Backend Engineer (Ruby), AI Engineering: AI Catalog",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 5,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [],
+      "matched_grounded": 1.0,
+      "missing_grounded": 1.0
+    },
+    {
+      "job_id": 15670,
+      "title": "AI Engineer \u2013 Forward Deployed Engineering (AI FDE)",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 5,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [],
+      "matched_grounded": 1.0,
+      "missing_grounded": 1.0
+    },
+    {
+      "job_id": 6347,
+      "title": "Software Engineer 3, AI Framework Integrations",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 4,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [
+        "The explanation lists missing skills such as C#, Go, Java, Rust, and GCP which are not mentioned in the job description, so claiming they are required is unsupported.",
+        "The statement that Priya lacks familiarity with many of the listed platforms and languages includes items not listed in the job posting."
+      ],
+      "matched_grounded": 1.0,
+      "missing_grounded": 0.9
+    },
+    {
+      "job_id": 8354,
+      "title": "Senior AI Engineer - Enterprise Agentic Systems",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 2,
+      "relevance": 5,
+      "actionability": 4,
+      "unsupported_claims": [
+        "The explanation states that AWS is listed in the Rubrik senior AI engineer job description, but AWS is not mentioned in the job posting.",
+        "It claims Docker is listed in the job description, which it is not.",
+        "It asserts FastAPI is listed in the job description, which it is not.",
+        "It says Python is listed in the job description, which it is not.",
+        "It says PostgreSQL is listed in the job description, which it is not.",
+        "It mentions that the role demands cloud platforms beyond AWS (Azure, GCP); Azure is not mentioned in the job description."
+      ],
+      "matched_grounded": 1.0,
+      "missing_grounded": 0.9393939393939394
+    },
+    {
+      "job_id": 2573,
+      "title": "Backend Engineer (Python),AI Engineering: Agent Foundations",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 5,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [],
+      "matched_grounded": 1.0,
+      "missing_grounded": 1.0
+    },
+    {
+      "job_id": 11500,
+      "title": "Machine Learning Engineer, API Multicloud",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 4,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [
+        "The explanation lists 'machine learning' as a missing skill, but the candidate profile includes ML experience (scikit-learn, RAG chatbot, movie recommender)."
+      ],
+      "matched_grounded": 1.0,
+      "missing_grounded": 0.8571428571428571
+    },
+    {
+      "job_id": 12057,
+      "title": "Senior Software Engineer (Backend) - AI/ML",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 5,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [],
+      "matched_grounded": 1.0,
+      "missing_grounded": 0.8888888888888888
+    },
+    {
+      "job_id": 8358,
+      "title": "Senior AI Engineer - Enterprise Agentic Systems",
+      "generator": "groq/openai/gpt-oss-120b",
+      "judge": "groq/openai/gpt-oss-120b",
+      "faithfulness": 4,
+      "relevance": 5,
+      "actionability": 5,
+      "unsupported_claims": [
+        "The statement that Priya\u2019s Python, FastAPI, Docker, AWS, and RAG experience matches several core technical skills required for the role is not directly supported by the job description, which does not list these specific technologies as required."
+      ],
+      "matched_grounded": 1.0,
+      "missing_grounded": 0.9
+    }
+  ]
+}

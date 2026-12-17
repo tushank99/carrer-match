@@ -20,6 +20,7 @@ jobs:
           cp .env.example .env
           echo "GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}" >> .env
           echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> .env
+          chmod -R a+rwX data   # container user (uid 1000) writes eval reports into the bind-mounted data/
 
       - name: Build
         run: $COMPOSE build api

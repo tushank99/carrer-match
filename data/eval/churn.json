@@ -1,27 +1,28 @@
 {
-  "duration_s": 120,
+  "duration_s": 60,
   "target_events_per_hour": 3600,
   "events": {
-    "add": 38,
-    "update": 14,
-    "expire": 7
+    "add": 15,
+    "update": 6,
+    "expire": 9
   },
-  "achieved_events_per_hour": 3509,
+  "achieved_events_per_hour": 3458,
+  "cache_hit_rate": 0.9612,
   "query_p50_ms": {
-    "baseline": 198.6,
-    "churn": 242.0
+    "baseline": 2.8,
+    "churn": 2.8
   },
   "query_p95_ms": {
-    "baseline": 256.6,
-    "churn": 967.8
+    "baseline": 5.3,
+    "churn": 5.7
   },
   "queries": {
-    "baseline": 45,
-    "churn": 59
+    "baseline": 115,
+    "churn": 117
   },
   "embed_freshness_lag_s": {
-    "p50": 0.5,
-    "p95": 1.3
+    "p50": 5.8,
+    "p95": 12.9
   },
   "stale_result_rate": 0.0
 }

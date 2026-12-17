@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import numpy as np
 from anyio import to_thread
 
+from app.cache import get_cached_json, get_index_version, get_user_version, recs_cache_key, set_cached_json
 from app.config import get_settings
 from app.db import pool
 from app.embeddings import job_text
@@ -38,21 +39,26 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / n if n else v
 
 
-async def load_candidates(ids: list[int]) -> dict[int, dict]:
+async def load_candidates(ids: list[int], need_emb: bool = True) -> dict[int, dict]:
+    if not ids:
+        return {}
+    emb_col = ", embedding::text AS emb" if need_emb else ""
     async with pool().connection() as conn:
         rows = await (await conn.execute(
-            """SELECT id, title, company, location, country, work_mode, seniority, skills, url, description,
-                      content_hash, coalesce(posted_at, first_seen_at) AS posted_at, embedding::text AS emb
-               FROM jobs WHERE id = ANY(%s)""", (ids,))).fetchall()
-    return {r["id"]: {**r, "emb": parse_vec(r["emb"])} for r in rows}
+            f"""SELECT id, title, company, location, country, work_mode, seniority, skills, url,
+                       left(description, 600) AS description, length(description) AS desc_len,
+                       content_hash, coalesce(posted_at, first_seen_at) AS posted_at{emb_col}
+                FROM jobs WHERE id = ANY(%s)""", (ids,))).fetchall()
+    return {r["id"]: {**r, "emb": parse_vec(r["emb"]) if need_emb else None} for r in rows}
 
 
-async def rerank(query: str, hits, k: int | None = None, use_ltr: bool = True) -> tuple[list[dict], dict]:
+async def rerank(query: str, hits, k: int | None = None, use_ltr: bool = True,
+                 need_emb: bool = True) -> tuple[list[dict], dict]:
     """Stage 2: cross-encoder on the top-k hits, then (if a model is trained) XGBoost LambdaMART over all features.
     `stage2_score` in [0, 1] is what later stages consume."""
     k = k or get_settings().rerank_k
     hits = hits[:k]
-    jobs = await load_candidates([h.id for h in hits])
+    jobs = await load_candidates([h.id for h in hits], need_emb=need_emb)
     cands = [{**jobs[h.id], "retrieval_score": h.score, "lexical_rank": h.lexical_rank, "dense_rank": h.dense_rank,
               "lexical_score": h.lexical_score, "dense_score": h.dense_score} for h in hits if h.id in jobs]
     t0 = time.perf_counter()
@@ -120,11 +126,22 @@ def profile_query(profile: dict) -> str:
     return f"{roles}. {profile.get('headline', '')}. Skills: {skills}".strip()
 
 
-async def recommend(user_id: str, limit: int = 10, filters: Filters | None = None) -> dict:
+async def recommend(user_id: str, limit: int = 10, filters: Filters | None = None, redis=None) -> dict:
     t_all = time.perf_counter()
+    s = get_settings()
+    f = (filters or Filters()).model_copy()
+    ckey = None
+    if redis is not None:
+        idx_ver = await get_index_version(redis)
+        user_ver = await get_user_version(redis, user_id)
+        ckey = recs_cache_key(user_id, idx_ver, user_ver, limit, f.model_dump(mode="json"))
+        cached = await get_cached_json(redis, ckey)
+        if cached is not None:
+            ms = round((time.perf_counter() - t_all) * 1000, 2)
+            return {**cached, "cached": True, "timings_ms": {"cache_hit": ms, "total": ms}}
+
     u, uvec, hide = await user_state(user_id)
     profile = u["profile"] or {}
-    f = (filters or Filters()).model_copy()
     f.exclude_ids = sorted(set(f.exclude_ids or []) | set(hide))
     query = profile_query(profile)
 
@@ -148,7 +165,14 @@ async def recommend(user_id: str, limit: int = 10, filters: Filters | None = Non
                                   [(user_id, c["id"]) for c in top])
         await conn.commit()
     timings["total"] = round((time.perf_counter() - t_all) * 1000, 2)
-    return {"query": query, "timings_ms": timings, "results": [_out(c) for c in top]}
+    payload = {
+        "query": query,
+        "timings_ms": timings,
+        "results": [{**_out(c), "posted_at": c["posted_at"].isoformat() if c["posted_at"] else None} for c in top],
+    }
+    if redis is not None and ckey is not None:
+        await set_cached_json(redis, ckey, payload, ttl_s=s.recs_cache_ttl_s)
+    return {**payload, "cached": False}
 
 
 def _out(c: dict) -> dict:

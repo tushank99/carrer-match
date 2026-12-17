@@ -1,14 +1,17 @@
-# Production stack for a single VM (AWS t4g.medium / Oracle Always-Free A1).
+# Production stack for a single VM (Oracle Always-Free A1 / any small Docker host).
+# Only Caddy is exposed (80/443); Postgres and Redis stay on the internal network.
 # Usage on the server:  docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d
 name: careermatch
 
 x-app: &app
-  image: ${APP_IMAGE:-ghcr.io/OWNER/careermatch-api:latest}
+  image: ${APP_IMAGE:?set APP_IMAGE, e.g. ghcr.io/<github-user>/careermatch-api:latest}
   env_file: ../.env
   environment:
-    DATABASE_URL: postgresql://careermatch:${POSTGRES_PASSWORD}@db:5432/careermatch
+    DATABASE_URL: postgresql://careermatch:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/careermatch
     REDIS_URL: redis://redis:6379/0
     LOG_LEVEL: INFO
+    TRUST_PROXY: "true"                      # client IPs come from Caddy's X-Forwarded-For
+    ALLOWED_ORIGINS: https://${DOMAIN}       # UI and API share the domain, so this is just belt-and-braces
   volumes:
     - models:/models
     - ../data:/data
@@ -22,7 +25,7 @@ services:
     image: paradedb/paradedb:0.27.0-pg18
     environment:
       POSTGRES_USER: careermatch
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: careermatch
     command: postgres -c shared_buffers=512MB -c maintenance_work_mem=512MB -c work_mem=32MB
     volumes: [pgdata:/var/lib/postgresql]

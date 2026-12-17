@@ -58,7 +58,7 @@ async def _search(args: dict) -> dict:
     if not ret.hits:  # too strict: drop seniority/work-mode filters and tell the model
         ret = await retrieve(q, qvec, Filters(location=args.get("location")), "hybrid", k=100)
         relaxed = True
-    cands, _ = await rerank(q, ret.hits, k=15)
+    cands, _ = await rerank(q, ret.hits, k=15, need_emb=False)
     jobs = [{"job_id": c["id"], "title": c["title"], "company": c["company"], "location": c["location"],
              "work_mode": c["work_mode"], "seniority": c["seniority"], "url": c["url"]} for c in cands[:6]]
     note = "No exact matches; seniority/work-mode filters were relaxed. " if relaxed else ""
@@ -95,7 +95,8 @@ async def run_agent(user_id: str, session_id: str, message: str) -> dict:
         u = await (await conn.execute("SELECT profile FROM users WHERE id=%s", (user_id,))).fetchone()
         hist = await (await conn.execute(
             "SELECT role, content FROM (SELECT id, role, content FROM chat_messages WHERE session_id=%s "
-            "ORDER BY id DESC LIMIT %s) t ORDER BY id", (session_id, HISTORY_TURNS))).fetchall()
+            "AND user_id=%s ORDER BY id DESC LIMIT %s) t ORDER BY id",
+            (session_id, user_id, HISTORY_TURNS))).fetchall()
     if not u:
         raise KeyError(user_id)
 

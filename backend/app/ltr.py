@@ -47,7 +47,7 @@ def features(query: str, c: dict) -> list[float]:
         float(any(t in loc for t in qt if len(t) > 3)),
         -1.0 if q_sen is None else float(q_sen == c.get("seniority")),
         float(min(age, 365)),
-        math.log1p(len(c.get("description") or "")),
+        math.log1p(c["desc_len"] if c.get("desc_len") is not None else len(c.get("description") or "")),
     ]
 
 

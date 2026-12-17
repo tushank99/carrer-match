@@ -45,11 +45,15 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) ingests the starter bo
 NDCG@10 or judge faithfulness drop below their gates. Deploy: [deploy/README.md](deploy/README.md).
 
 ## API
+User-scoped routes need `Authorization: Bearer <token>` (returned once by `POST /v1/users`). All routes are
+rate-limited per IP, and LLM-backed routes share a daily budget ([deploy/README.md](deploy/README.md#protection-built-in)).
+
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/search` | hybrid search (`mode`: lexical / dense / hybrid, `rerank`, filters, `debug`) |
 | `POST /v1/users`, `/v1/users/upload` | resume (text / PDF) → structured profile + embedding |
-| `POST /v1/users/{id}/recommendations` | full 3-stage pipeline with per-stage timings |
+| `POST /v1/users/{id}/recommendations` | full 3-stage pipeline with per-stage timings + Redis caching |
+| `GET /v1/users/{id}/saved`, `DELETE /v1/users/{id}/saved/{job}` | list / unsave user's saved jobs |
 | `GET /v1/users/{id}/jobs/{job}/explain` | LLM fit explanation (cached per profile + job content) |
 | `POST /v1/interactions` | click / save / apply / dismiss → feeds personalisation |
 | `POST /v1/agent/chat` | tool-using career agent with session memory |
@@ -65,7 +69,7 @@ backend/app/
   evaluation.py  synthetic queries, recall/MRR/NDCG ablation      ltr.py  XGBoost LambdaMART features/train
   churn.py       write-load simulator                             judge.py LLM-as-judge for explanations
   main.py · api_v1.py · worker.py · cli.py
-frontend/        React UI (onboard, For you, Search, Career agent)
+frontend/        React + TypeScript UI (onboard, For you, Search, Saved jobs, AI Chat Panel)
 deploy/          prod compose + Caddy (HTTPS) for a free VM
 data/            companies.yaml (84 boards) · companies.small.yaml (10 starter boards, used in CI) · eval/ reports
 ```

@@ -19,10 +19,12 @@ build/
 node_modules/
 frontend/dist/
 
-# Data: keep board lists, samples and eval reports; ignore bulk/raw data and trained models
+# Data: keep board lists, samples, eval reports and the small trained ranker; ignore bulk/raw data
 data/raw/
 data/*.csv
-data/models/
+data/models/*
+!data/models/ltr.json
+!data/models/ltr_info.json
 
 # OS / editors / logs
 .DS_Store

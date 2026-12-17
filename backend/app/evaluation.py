@@ -59,14 +59,14 @@ async def generate(n: int = 50, seed: int = 7, delay_s: float = 2.1, name: str =
     return out
 
 
-async def _rank(variant: str, query: str, target: int) -> tuple[int | None, float]:
+async def _rank(variant: str, query: str, target: int, include_archive: bool = False) -> tuple[int | None, float]:
     t0 = time.perf_counter()
     qvec = None if variant == "bm25" else await to_thread.run_sync(embed_query, query)
     mode = {"bm25": "lexical", "dense": "dense"}.get(variant, "hybrid")
-    res = await retrieve(query, qvec, Filters(), mode, k=100)
+    res = await retrieve(query, qvec, Filters(include_archive=include_archive), mode, k=100)
     ids = [h.id for h in res.hits]
     if variant.startswith("hybrid+rerank"):
-        cands, _ = await rerank(query, res.hits, use_ltr=variant.endswith("ltr"))
+        cands, _ = await rerank(query, res.hits, use_ltr=variant.endswith("ltr"), need_emb=False)
         head = [c["id"] for c in cands]
         ids = head + [i for i in ids if i not in set(head)]
     ms = (time.perf_counter() - t0) * 1000
@@ -93,7 +93,7 @@ def _pct(xs: list[float], p: float) -> float:
     return xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))] if xs else 0.0
 
 
-async def run(path: Path | None = None) -> dict:
+async def run(path: Path | None = None, include_archive: bool = False) -> dict:
     path = path or EVAL_DIR / "synthetic.jsonl"
     items = await load_items(path)
     from app.ltr import ltr_available
@@ -103,7 +103,7 @@ async def run(path: Path | None = None) -> dict:
             continue
         ranks, lat = [], []
         for it in items:
-            r, ms = await _rank(v, it["query"], it["job_id"])
+            r, ms = await _rank(v, it["query"], it["job_id"], include_archive=include_archive)
             ranks.append(r)
             lat.append(ms)
         n = len(ranks)
@@ -120,6 +120,10 @@ async def run(path: Path | None = None) -> dict:
     for v, m in report.items():
         lines.append(f"| {v} | {m['recall@10']:.3f} | {m['recall@100']:.3f} | {m['mrr']:.3f} | {m['ndcg@10']:.3f} "
                      f"| {m['p50_ms']:.0f} | {m['p95_ms']:.0f} |")
+    if "bm25" in report and report["bm25"]["ndcg@10"] > 0:
+        best_v = max((k for k in report if not k.startswith("_")), key=lambda k: report[k]["ndcg@10"])
+        lift = (report[best_v]["ndcg@10"] - report["bm25"]["ndcg@10"]) / report["bm25"]["ndcg@10"] * 100
+        lines.append(f"\nBest variant `{best_v}` NDCG@10 lift over `bm25` baseline: +{lift:.1f}%")
     (EVAL_DIR / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     report["_table"] = "\n".join(lines)
     return report

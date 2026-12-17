@@ -2,10 +2,30 @@
 {$DOMAIN} {
 	encode gzip
 
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Resumes are capped at 5MB in the API; reject anything much bigger before it reaches Python
+	request_body {
+		max_size 6MB
+	}
+
 	handle /v1/* {
 		reverse_proxy api:8000
 	}
 	handle /healthz {
+		reverse_proxy api:8000
+	}
+	# API docs are handy for the demo; remove these two lines to hide them
+	handle /docs* {
+		reverse_proxy api:8000
+	}
+	handle /openapi.json {
 		reverse_proxy api:8000
 	}
 	handle {

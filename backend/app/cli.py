@@ -98,12 +98,21 @@ def eval_gen(n: int = 50, name: str = "synthetic.jsonl", skip: str = typer.Optio
     typer.echo(f"wrote {out}")
 
 
+@app.command("seed-corpus")
+def seed_corpus_cmd(target: int = typer.Option(50000, help="Target number of live job postings"),
+                    source: str = typer.Option("kaggle", help="Source tag for seeded archive rows")):
+    """Seed up to N (default 50K) postings with embeddings for scale and churn benchmarks."""
+    from app.ingest.corpus import seed_corpus
+    typer.echo(json.dumps(_run(lambda: seed_corpus(target=target, source=source)), indent=2))
+
+
 @app.command("eval")
 def eval_run(name: str = "synthetic.jsonl",
+             include_archive: bool = typer.Option(False, help="Include archive/50K corpus rows"),
              min_ndcg: float = typer.Option(0.0, help="CI gate: exit 1 if best variant NDCG@10 is below this")):
     """Ablation: bm25 vs dense vs hybrid vs +rerank vs +LTR."""
     from app.evaluation import EVAL_DIR, run
-    report = _run(lambda: run(EVAL_DIR / name))
+    report = _run(lambda: run(EVAL_DIR / name, include_archive=include_archive))
     typer.echo(report["_table"])
     best = max(v["ndcg@10"] for k, v in report.items() if not k.startswith("_"))
     if best < min_ndcg:
@@ -120,7 +129,7 @@ def train_ltr(name: str = "train.jsonl"):
 
 
 @app.command()
-def churn(duration: int = 120, events_per_hour: int = 3600, qps: float = 1.0):
+def churn(duration: int = 120, events_per_hour: int = 3600, qps: float = 4.0):
     """Replay add/update/expire events while querying; report latency under write load."""
     from app.churn import simulate
     typer.echo(json.dumps(_run(lambda: simulate(duration, events_per_hour, qps)), indent=2))
