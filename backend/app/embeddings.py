@@ -62,7 +62,8 @@ def _gemini_embed_batch(texts: list[str]) -> np.ndarray:
         input=cleaned,
         dimensions=s.embed_dim,
     )
-    vecs = np.array([d.embedding for d in sorted(resp.data, key=lambda x: x.index)], dtype=np.float32)
+    items = sorted(resp.data, key=lambda x: x.index) if all(d.index is not None for d in resp.data) else resp.data
+    vecs = np.array([d.embedding for d in items], dtype=np.float32)
     return _l2_normalize(vecs)
 
 
@@ -82,7 +83,7 @@ def embed_passages(texts: list[str]) -> np.ndarray:
     for i in range(0, len(texts), 32):
         chunks.append(_gemini_embed_batch(texts[i : i + 32]))
         if i + 32 < len(texts):
-            time.sleep(0.5)
+            time.sleep(1.5)
     return np.vstack(chunks).astype(np.float32)
 
 
