@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="CareerMatch API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[o.strip() for o in settings.allowed_origins.split(",") if o.strip()],
-                   allow_methods=["GET", "POST"], allow_headers=["authorization", "content-type"])
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["authorization", "content-type"])
 app.include_router(v1_router)
 
 
