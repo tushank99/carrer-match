@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: careermatch-api
+    runtime: docker
+    plan: free
+    dockerfilePath: backend/Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: EMBED_PROVIDER
+        value: gemini
+      - key: SEARCH_BACKEND
+        value: fts
+      - key: RERANK_ENABLED
+        value: "false"
+      - key: REDIS_URL
+        value: ""
+      - key: TRUST_PROXY
+        value: "true"
+      - key: MAX_CONCURRENT_UPLOADS
+        value: "2"
+      - key: LLM_DAILY_REQUEST_LIMIT
+        value: "500"
+
+  - type: web
+    name: careermatch-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        sync: false

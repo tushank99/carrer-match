@@ -22,7 +22,7 @@ from app.cache import (
 )
 from app.config import get_settings
 from app.db import close_pool, open_pool, pool
-from app.embeddings import embed_query, query_cache_key
+from app.embeddings import active_provider, embed_query, query_cache_key
 from app.recommend import rerank
 from app.retrieval import Filters, Mode, hydrate, retrieve
 from app.security import rate_limit
@@ -35,14 +35,16 @@ log = logging.getLogger("api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await open_pool()
-    app.state.redis = aioredis.from_url(settings.redis_url)
-    await to_thread.run_sync(embed_query, "warmup")  # load models before first request
-    from app.rerank import rerank_scores
-    await to_thread.run_sync(rerank_scores, "warmup", ["warmup"])
+    app.state.redis = aioredis.from_url(settings.redis_url) if settings.redis_url else None
+    if active_provider() == "local":
+        await to_thread.run_sync(embed_query, "warmup")
+        from app.rerank import rerank_scores
+        await to_thread.run_sync(rerank_scores, "warmup", ["warmup"])
     from app.ltr import ltr_available
     ltr_available()
     yield
-    await app.state.redis.aclose()
+    if app.state.redis is not None:
+        await app.state.redis.aclose()
     await close_pool()
 
 
@@ -198,7 +200,8 @@ async def readyz():
     try:
         async with pool().connection() as conn:
             await conn.execute("SELECT 1")
-        await app.state.redis.ping()
-    except Exception as e:  # noqa: BLE001
+        if app.state.redis is not None:
+            await app.state.redis.ping()
+    except Exception as e:
         raise HTTPException(503, f"not ready: {e!r}") from e
     return {"ok": True}

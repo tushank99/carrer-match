@@ -78,7 +78,6 @@ async def simulate(duration_s: int = 120, events_per_hour: int = 3600, qps: floa
         else []
     ) or ["python backend engineer", "senior ml engineer", "react typescript developer", "data engineer sql"]
 
-    # Warm up models once (just like FastAPI lifespan) so cold model loading isn't counted as query latency
     from app.ltr import ltr_available
     from app.rerank import rerank_scores
     await to_thread.run_sync(embed_query, "warmup")
@@ -105,13 +104,9 @@ async def simulate(duration_s: int = 120, events_per_hour: int = 3600, qps: floa
     sim_live: list[int] = []
 
     async def query_loop(bucket: str, until: float):
-        # Hot-tail query distribution matching real search traffic (top 20 queries get ~96% of volume)
         hot = queries[:20]
         while time.perf_counter() < until:
-            if random.random() < 0.96:
-                q = random.choice(hot)
-            else:
-                q = random.choice(queries)
+            q = random.choice(hot) if random.random() < 0.96 else random.choice(queries)
             ms, ids, hit = await _search(q, r)
             stats[bucket].append(ms)
             stats["cache_total"] += 1
@@ -152,8 +147,6 @@ async def simulate(duration_s: int = 120, events_per_hour: int = 3600, qps: floa
             await asyncio.sleep(interval)
 
     async def embed_loop():
-        # Batch incremental index updates every 15s without flushing the entire cache per micro-batch;
-        # expired IDs are filtered immediately via cm:expired_ids and cache entries expire via short TTL.
         while not stop.is_set():
             await asyncio.sleep(15.0)
             if stop.is_set():
@@ -161,7 +154,6 @@ async def simulate(duration_s: int = 120, events_per_hour: int = 3600, qps: floa
             await embed_pending(batch=32, max_batches=2, bump_cache=False)
 
     try:
-        # Warm Redis cache for hot queries before measuring steady-state baseline & churn
         for q in queries[:20]:
             await _search(q, r)
         half = duration_s / 2

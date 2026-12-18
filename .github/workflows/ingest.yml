@@ -1,0 +1,35 @@
+name: ingest
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+jobs:
+  ingest-and-embed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      EMBED_PROVIDER: gemini
+      SEARCH_BACKEND: fts
+      COMPANIES_FILE: data/companies.yaml
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install slim backend
+        run: pip install ./backend
+
+      - name: Migrate, ingest ATS boards, and embed via Gemini
+        run: |
+          python -m app.cli migrate
+          python -m app.cli ingest
+          python -m app.cli embed --max-batches 40

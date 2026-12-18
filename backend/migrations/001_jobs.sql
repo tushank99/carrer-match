@@ -1,6 +1,5 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS pg_search;
 
 CREATE TABLE jobs (
     id              BIGSERIAL PRIMARY KEY,
@@ -36,15 +35,20 @@ CREATE TABLE jobs (
     CONSTRAINT jobs_seniority_ck CHECK (seniority IN ('intern', 'entry', 'mid', 'senior', 'lead', 'unknown'))
 );
 
--- Lexical: true BM25 (ParadeDB pg_search, Tantivy). One BM25 index per table; filter columns included
--- so filtered top-K stays inside the index.
-CREATE INDEX jobs_bm25 ON jobs USING bm25 (
-    id,
-    (title::pdb.simple('stemmer=english')),
-    company,
-    (description::pdb.simple('stemmer=english')),
-    work_mode, seniority, country, source, company_slug, expired_at, dup_of
-);
+-- Lexical: true BM25 when ParadeDB pg_search is installed (local/VM); Neon uses Postgres FTS GIN (004_fts_tsvector.sql).
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_search') THEN
+        CREATE EXTENSION IF NOT EXISTS pg_search;
+        CREATE INDEX jobs_bm25 ON jobs USING bm25 (
+            id,
+            (title::pdb.simple('stemmer=english')),
+            company,
+            (description::pdb.simple('stemmer=english')),
+            work_mode, seniority, country, source, company_slug, expired_at, dup_of
+        );
+    END IF;
+END $$;
 -- Dense: only live, canonical rows enter the ANN graph
 CREATE INDEX jobs_embedding_hnsw ON jobs USING hnsw (embedding halfvec_cosine_ops)
     WITH (m = 16, ef_construction = 64)

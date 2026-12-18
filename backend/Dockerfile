@@ -15,7 +15,7 @@ RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
 ARG INSTALL_DEV=false
 COPY pyproject.toml ./
 COPY app ./app
-RUN if [ "$INSTALL_DEV" = "true" ]; then pip install ".[dev]"; else pip install .; fi
+RUN if [ "$INSTALL_DEV" = "true" ]; then pip install ".[local-ml,dev]"; else pip install ".[local-ml]"; fi
 
 COPY migrations ./migrations
 COPY tests ./tests

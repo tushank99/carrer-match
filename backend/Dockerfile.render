@@ -1,0 +1,22 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+COPY backend/pyproject.toml ./
+COPY backend/app ./app
+RUN pip install .
+
+COPY backend/migrations ./migrations
+COPY data/companies.yaml /data/companies.yaml
+COPY data/models/ltr.json /data/models/ltr.json
+
+RUN useradd --create-home appuser
+USER appuser
+
+EXPOSE 10000
+CMD ["sh", "-c", "python -m app.cli migrate && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1"]

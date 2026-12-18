@@ -6,6 +6,7 @@ candidates for that query are (hard) negatives. Evaluated on a disjoint syntheti
 import json
 import logging
 import math
+import os
 import re
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -16,7 +17,7 @@ import numpy as np
 from app.ingest.skills import extract_skills
 
 log = logging.getLogger(__name__)
-MODEL_PATH = Path("/data/models/ltr.json")
+MODEL_PATH = Path(os.getenv("LTR_MODEL_PATH", "/data/models/ltr.json"))
 FEATURES = ["rerank", "rrf", "bm25", "bm25_rank", "dense", "dense_rank", "title_overlap", "skill_overlap",
             "skill_jaccard", "loc_match", "seniority_match", "freshness_days", "desc_len"]
 _TOK = re.compile(r"[a-z0-9+#.]+")

@@ -24,6 +24,7 @@ x-app: &app
 services:
   db:
     image: paradedb/paradedb:0.27.0-pg18  # Postgres 18 + pg_search (BM25) + pgvector
+    shm_size: 1gb
     environment:
       POSTGRES_USER: careermatch
       POSTGRES_PASSWORD: careermatch

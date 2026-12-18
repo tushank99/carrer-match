@@ -3,6 +3,7 @@
 Every user-scoped route requires `Authorization: Bearer <token>` (issued once at sign-up) and is rate-limited per IP.
 LLM-backed routes also count against the global daily LLM budget.
 """
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import run_agent
 from app.cache import bump_user_version
+from app.config import get_settings
 from app.db import pool
 from app.profiles import create_user, explain_match, pdf_to_text
 from app.recommend import recommend
@@ -18,6 +20,14 @@ from app.security import check_user, llm_budget, rate_limit
 
 router = APIRouter(prefix="/v1")
 MAX_RESUME_BYTES = 5_000_000
+_upload_sem: asyncio.Semaphore | None = None
+
+
+def _get_upload_sem() -> asyncio.Semaphore:
+    global _upload_sem
+    if _upload_sem is None:
+        _upload_sem = asyncio.Semaphore(get_settings().max_concurrent_uploads)
+    return _upload_sem
 
 
 class UserIn(BaseModel):
@@ -27,7 +37,8 @@ class UserIn(BaseModel):
 
 @router.post("/users", dependencies=[rate_limit("signup", 5, 3600), llm_budget])
 async def create_user_json(body: UserIn):
-    return await create_user(body.resume_text, body.name)
+    async with _get_upload_sem():
+        return await create_user(body.resume_text, body.name)
 
 
 @router.post("/users/upload", dependencies=[rate_limit("signup", 5, 3600), llm_budget])
@@ -35,13 +46,16 @@ async def create_user_pdf(file: UploadFile = File(...), name: str | None = Form(
     data = await file.read(MAX_RESUME_BYTES + 1)
     if len(data) > MAX_RESUME_BYTES:
         raise HTTPException(413, "resume too large (max 5MB)")
-    try:
-        text = pdf_to_text(data) if (file.filename or "").lower().endswith(".pdf") else data.decode("utf-8", "ignore")
-    except Exception:  # noqa: BLE001 — malformed PDFs shouldn't 500
-        raise HTTPException(422, "could not read that PDF") from None
-    if len(text) < 50:
-        raise HTTPException(422, "could not extract text from resume")
-    return await create_user(text[:30000], (name or "")[:100] or None)
+    async with _get_upload_sem():
+        try:
+            text = pdf_to_text(data) if (file.filename or "").lower().endswith(".pdf") else data.decode("utf-8", "ignore")
+        except Exception:
+            raise HTTPException(422, "could not read that PDF") from None
+        finally:
+            del data
+        if len(text) < 50:
+            raise HTTPException(422, "could not extract text from resume")
+        return await create_user(text[:30000], (name or "")[:100] or None)
 
 
 @router.get("/users/{user_id}", dependencies=[rate_limit("read", 120, 60)])

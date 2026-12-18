@@ -1,5 +1,6 @@
 """Stage 1 — retrieval. BM25 (ParadeDB pg_search) ∥ dense (pgvector HNSW) under the same filters, fused by RRF."""
 import asyncio
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Literal
@@ -12,6 +13,9 @@ from app.db import pool, vec_literal
 
 Mode = Literal["lexical", "dense", "hybrid"]
 LIVE = "j.expired_at IS NULL AND j.dup_of IS NULL"
+_FTS_TOK = re.compile(r"[a-z0-9]+")
+_backend_cache: Literal["paradedb", "fts"] | None = None
+_iter_scan_cache: bool | None = None
 
 
 class Filters(BaseModel):
@@ -73,23 +77,59 @@ class RetrievalResult:
     timings_ms: dict[str, float] = field(default_factory=dict)
 
 
+def build_fts_query(query: str) -> str:
+    tokens = _FTS_TOK.findall((query or "").lower())
+    # Deduplicate while preserving order; limit terms so long resume queries stay fast
+    seen = list(dict.fromkeys(tokens))[:16]
+    return " | ".join(seen)
+
+
+async def _lexical_backend() -> Literal["paradedb", "fts"]:
+    global _backend_cache
+    mode = get_settings().search_backend
+    if mode in ("paradedb", "fts"):
+        return mode
+    if _backend_cache is None:
+        async with pool().connection() as conn:
+            row = await (await conn.execute(
+                "SELECT 1 FROM pg_extension WHERE extname = 'pg_search'"
+            )).fetchone()
+        _backend_cache = "paradedb" if row else "fts"
+    return _backend_cache
+
+
 async def lexical_search(query: str, f: Filters, k: int) -> list[tuple[int, float]]:
-    """BM25 via ParadeDB. `|||` = match ANY term (recall-oriented), stemmed with the column's tokenizer.
-    Title matches are boosted 2x."""
+    """BM25 via ParadeDB when available, or weighted PostgreSQL FTS (`tsvector` + GIN) on Neon."""
     where, p = build_where(f)
-    sql = f"""
-        SELECT j.id, pdb.score(j.id) AS score
-        FROM jobs j
-        WHERE (j.title ||| %(q)s::text::pdb.boost(2) OR j.description ||| %(q)s::text) AND {where}
-        ORDER BY pdb.score(j.id) DESC, j.id
-        LIMIT %(k)s"""
+    backend = await _lexical_backend()
+    if backend == "paradedb":
+        sql = f"""
+            SELECT j.id, pdb.score(j.id) AS score
+            FROM jobs j
+            WHERE (j.title ||| %(q)s::text::pdb.boost(2) OR j.description ||| %(q)s::text) AND {where}
+            ORDER BY pdb.score(j.id) DESC, j.id
+            LIMIT %(k)s"""
+        params = {**p, "q": query[:1000], "k": k}
+    else:
+        tsq = build_fts_query(query)
+        if not tsq:
+            return []
+        sql = f"""
+            WITH q AS (SELECT to_tsquery('english', %(tsq)s) AS tsq)
+            SELECT j.id, ts_rank_cd('{{0.1, 0.2, 0.4, 1.0}}', j.fts_doc, q.tsq, 32) AS score
+            FROM jobs j, q
+            WHERE j.fts_doc @@ q.tsq AND {where}
+            ORDER BY score DESC, j.id
+            LIMIT %(k)s"""
+        params = {**p, "tsq": tsq, "k": k}
     async with pool().connection() as conn:
-        rows = await (await conn.execute(sql, {**p, "q": query[:1000], "k": k})).fetchall()
+        rows = await (await conn.execute(sql, params)).fetchall()
     return [(r["id"], float(r["score"])) for r in rows]
 
 
 async def dense_search(qvec: np.ndarray, f: Filters, k: int) -> list[tuple[int, float]]:
-    """HNSW with pgvector 0.8 iterative scans, so selective filters don't starve the result set."""
+    """HNSW vector search (with pgvector 0.8 iterative scans when available)."""
+    global _iter_scan_cache
     s = get_settings()
     where, p = build_where(f)
     sql = f"""
@@ -98,11 +138,17 @@ async def dense_search(qvec: np.ndarray, f: Filters, k: int) -> list[tuple[int, 
         WHERE j.embedding IS NOT NULL AND {where}
         ORDER BY j.embedding <=> %(v)s::halfvec LIMIT %(k)s"""
     async with pool().connection() as conn:
+        if _iter_scan_cache is None:
+            row = await (await conn.execute(
+                "SELECT 1 FROM pg_settings WHERE name = 'hnsw.iterative_scan'"
+            )).fetchone()
+            _iter_scan_cache = row is not None
         async with conn.transaction():
             await conn.execute("SELECT set_config('hnsw.ef_search', %s, true)", (str(max(s.hnsw_ef_search, k)),))
-            await conn.execute("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)")
+            if _iter_scan_cache:
+                await conn.execute("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)")
             rows = await (await conn.execute(sql, {**p, "v": vec_literal(qvec), "k": k})).fetchall()
-    rows = sorted(rows, key=lambda r: -r["score"])  # relaxed_order may be slightly out of order
+    rows = sorted(rows, key=lambda r: -r["score"])
     return [(r["id"], float(r["score"])) for r in rows]
 
 
