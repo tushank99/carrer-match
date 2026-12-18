@@ -1,4 +1,5 @@
 """Stage 2 — cross-encoder reranking when local PyTorch is available, or fast lexical fallback on slim hosts."""
+import importlib
 import importlib.util
 import logging
 import re
@@ -18,8 +19,8 @@ def _cross_encoder_available() -> bool:
 
 @lru_cache
 def _model():
-    import torch
-    from sentence_transformers import CrossEncoder
+    torch = importlib.import_module("torch")
+    CrossEncoder = importlib.import_module("sentence_transformers").CrossEncoder
 
     s = get_settings()
     torch.set_num_threads(s.torch_threads)
@@ -44,7 +45,7 @@ def rerank_scores(query: str, docs: list[str]) -> np.ndarray:
         return np.array([], dtype=np.float32)
     if not _cross_encoder_available():
         return _lightweight_scores(query, docs)
-    import torch
+    torch = importlib.import_module("torch")
 
     with torch.inference_mode():
         logits = _model().predict(

@@ -1,7 +1,9 @@
 """Embedding wrapper supporting local SentenceTransformer (Docker/VM) or Gemini API (Render free tier)."""
 import hashlib
+import importlib
 import importlib.util
 import logging
+import time
 from functools import lru_cache
 
 import numpy as np
@@ -22,7 +24,7 @@ def active_provider() -> str:
 
 @lru_cache
 def _local_model():
-    from sentence_transformers import SentenceTransformer
+    SentenceTransformer = importlib.import_module("sentence_transformers").SentenceTransformer
 
     s = get_settings()
     log.info("loading embedding model %s", s.embed_model)
@@ -51,7 +53,7 @@ def _l2_normalize(arr: np.ndarray) -> np.ndarray:
     return (arr / norms).astype(np.float32)
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=8), reraise=True)
+@retry(stop=stop_after_attempt(6), wait=wait_exponential(multiplier=2, min=2, max=30), reraise=True)
 def _gemini_embed_batch(texts: list[str]) -> np.ndarray:
     s = get_settings()
     cleaned = [(t or " ")[: s.embed_max_chars * 2] for t in texts]
@@ -76,7 +78,11 @@ def embed_passages(texts: list[str]) -> np.ndarray:
             show_progress_bar=False,
             convert_to_numpy=True,
         ).astype(np.float32)
-    chunks = [_gemini_embed_batch(texts[i : i + 64]) for i in range(0, len(texts), 64)]
+    chunks = []
+    for i in range(0, len(texts), 32):
+        chunks.append(_gemini_embed_batch(texts[i : i + 32]))
+        if i + 32 < len(texts):
+            time.sleep(0.5)
     return np.vstack(chunks).astype(np.float32)
 
 
